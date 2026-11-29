@@ -2,8 +2,8 @@ name: Generate Short Video
 
 on:
   schedule:
-    - cron: "0 9 * * *"
-    - cron: "0 16 * * *"
+    - cron: "23 9 * * *"   # 14:23 по Ташкенту
+    - cron: "37 16 * * *"  # 21:37 по Ташкенту
   workflow_dispatch:
     inputs:
       topic:
