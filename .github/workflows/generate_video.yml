@@ -1,11 +1,15 @@
 name: Generate Short Video
 
 on:
+  schedule:
+    - cron: "0 9 * * *"
+    - cron: "0 16 * * *"
   workflow_dispatch:
     inputs:
       topic:
-        description: "Тема ролика"
-        required: true
+        description: "Тема ролика (пусто = проверить комментарии или придумать тему)"
+        required: false
+        default: ""
         type: string
       voice_profile:
         description: "Голос диктора (auto — выбирает ИИ)"
@@ -19,6 +23,17 @@ on:
           - sharp_female
           - emotional_female
           - calm_female
+      upload_to_youtube:
+        description: "Сразу публиковать на YouTube?"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+permissions:
+  contents: write
 
 jobs:
   build-video:
@@ -52,16 +67,33 @@ jobs:
           pip install -r requirements.txt
           pip install torch --index-url https://download.pytorch.org/whl/cpu
 
-      - name: Run Content Factory
+      - name: Run Content Factory Autopilot
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TOPIC: ${{ inputs.topic }}
-          VOICE_PROFILE: ${{ inputs.voice_profile }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          TOPIC: ${{ inputs.topic || '' }}
+          VOICE_PROFILE: ${{ inputs.voice_profile || 'auto' }}
+          UPLOAD_TO_YOUTUBE: ${{ inputs.upload_to_youtube || 'true' }}
+          CHECK_COMMENTS: "true"
+          FFMPEG_THREADS: "0"
         run: python cloud_run.py
+
+      - name: Save memory files to repo
+        run: |
+          if [ -n "$(git status --porcelain used_topics.txt handled_comments.txt)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            [ -f used_topics.txt ] && git add used_topics.txt
+            [ -f handled_comments.txt ] && git add handled_comments.txt
+            git commit -m "chore: update autopilot memory"
+            git push
+          fi
 
       - name: Upload backup artifact
         if: success()
