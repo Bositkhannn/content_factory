@@ -23,6 +23,8 @@ SILERO_MODEL_URL = "https://models.silero.ai/models/tts/ru/v4_ru.pt"
 SILERO_MODEL_PATH = os.path.join(ASSETS_MODELS_DIR, "v4_ru.pt")
 DEFAULT_VOICE_PROFILE = "dark_male"
 
+FFMPEG_THREADS = int(os.getenv("FFMPEG_THREADS", "2"))
+
 VOICE_PROFILES = {
     "dark_male": {
         "engine": "silero",
