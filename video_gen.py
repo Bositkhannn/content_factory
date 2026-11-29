@@ -28,7 +28,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,78,&H00FFFFFF,&H0000D7FF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,6,2,2,70,70,480,1
+Style: Default,Arial,78,&H00FFFFFF,&H0000D7FF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,6,2,2,70,70,640,1
 Style: HookTitle,Arial,72,&H0000D7FF,&H00FFFFFF,&H00000000,&HB4000000,-1,0,0,0,100,100,1,0,1,8,3,8,80,80,260,1
 
 [Events]
