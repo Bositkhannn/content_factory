@@ -9,6 +9,9 @@ from script_gen import generate_script
 from audio_gen import generate_scene_audios
 from image_gen import generate_images
 from video_gen import build_video
+from topic_gen import generate_unique_topic, save_used_topic
+from comment_filter import pick_topic_from_comments, save_handled_comments
+from youtube_upload import is_youtube_configured, upload_short, reply_to_comment
 
 TELEGRAM_MAX_MB = 49.0
 
@@ -55,10 +58,7 @@ def _send_telegram_message(text: str, parse_mode: str | None = None) -> None:
     token, chat_id = _get_telegram_creds()
     if not token or not chat_id:
         return
-    payload = {
-        "chat_id": chat_id,
-        "text": text[:4000],
-    }
+    payload = {"chat_id": chat_id, "text": text[:4000]}
     if parse_mode:
         payload["parse_mode"] = parse_mode
     _telegram_request("sendMessage", payload, timeout=30)
@@ -71,10 +71,7 @@ def _send_telegram_video(video_path: str, caption: str) -> None:
 
     size_mb = os.path.getsize(video_path) / (1024 * 1024)
     if size_mb > TELEGRAM_MAX_MB:
-        raise RuntimeError(
-            f"Файл видео слишком большой для Telegram Bot API ({size_mb:.1f} МБ > {TELEGRAM_MAX_MB} МБ). "
-            "Скачай final.mp4 из Artifacts в GitHub Actions."
-        )
+        raise RuntimeError(f"Видео {size_mb:.1f} МБ превышает лимит Telegram ({TELEGRAM_MAX_MB} МБ).")
 
     payload = {
         "chat_id": chat_id,
@@ -92,11 +89,11 @@ def _format_publish_package(title: str, description: str, hashtags: str, pinned_
     safe_desc = html.escape(desc_block)
 
     parts = [
-        f"<b>Название (тапни чтобы скопировать):</b>\n<code>{safe_title}</code>",
+        f"<b>Название:</b>\n<code>{safe_title}</code>",
         f"<b>Описание и хештеги:</b>\n<code>{safe_desc}</code>",
     ]
     if pinned_comment:
-        parts.append(f"<b>Закреплённый комментарий:</b>\n<code>{html.escape(pinned_comment)}</code>")
+        parts.append(f"<b>Комментарий:</b>\n<code>{html.escape(pinned_comment)}</code>")
 
     return "\n\n".join(parts)
 
@@ -105,44 +102,53 @@ def run_cloud_pipeline() -> None:
     started_at = time.monotonic()
     topic = os.getenv("TOPIC", "").strip()
     voice_override = os.getenv("VOICE_PROFILE", "auto").strip()
-    music_override = os.getenv("MUSIC_TRACK", "auto").strip()
     channel = os.getenv("CHANNEL", "default").strip()
     if not channel or channel == "default":
         channel = None
 
+    upload_flag = os.getenv("UPLOAD_TO_YOUTUBE", "true").strip().lower() == "true"
+    check_comments_flag = os.getenv("CHECK_COMMENTS", "true").strip().lower() == "true"
+
+    subscriber_request = None
+    topic_source = "Ручной ввод"
+
     if not topic:
-        raise RuntimeError("Не передана тема ролика (TOPIC)")
+        if check_comments_flag and is_youtube_configured():
+            try:
+                subscriber_request = pick_topic_from_comments()
+            except Exception as e:
+                print(f"[COMMENTS] Ошибка проверки комментариев (переход к автотеме): {e}")
+
+        if subscriber_request:
+            topic = subscriber_request["topic"]
+            topic_source = f"Комментарий ({subscriber_request['author']})"
+        else:
+            topic = generate_unique_topic()
+            topic_source = "Автогенерация ИИ"
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     folder = os.path.join(config.OUTPUT_DIR, f"video_{timestamp}")
     os.makedirs(folder, exist_ok=True)
 
     try:
-        script_data = generate_script(topic, channel=channel)
+        script_data = generate_script(
+            topic,
+            channel=channel,
+            from_subscriber=bool(subscriber_request),
+        )
 
         voices = getattr(config, "VOICE_PROFILES", {})
         if voice_override and voice_override != "auto" and voice_override in voices:
             script_data["voice_profile"] = voice_override
 
-        tracks = getattr(config, "MUSIC_TRACKS", {})
-        if music_override and music_override != "auto" and music_override in tracks:
-            script_data["music_track"] = music_override
-
-        yt_title = script_data.get("title", topic)
+        yt_title = script_data.get("title") or topic
         yt_desc = script_data.get("youtube_description", "")
-        yt_tags = script_data.get("hashtags_str", "#shorts")
+        yt_tags = script_data.get("hashtags", ["#темнаяпсихология", "#психология", "#shorts"])
+        yt_tags_str = script_data.get("hashtags_str", "#shorts")
         yt_comment = script_data.get("pinned_comment", "")
 
         with open(os.path.join(folder, "script.json"), "w", encoding="utf-8") as f:
             json.dump(script_data, f, ensure_ascii=False, indent=2)
-
-        with open(os.path.join(folder, "script.txt"), "w", encoding="utf-8") as f:
-            f.write(f"Название: {yt_title}\n\n{script_data['full_text']}\n")
-
-        with open(os.path.join(folder, "youtube_post.txt"), "w", encoding="utf-8") as f:
-            f.write(f"{yt_title}\n\n{yt_desc}\n\n{yt_tags}\n")
-            if yt_comment:
-                f.write(f"\nЗакреплённый комментарий:\n{yt_comment}\n")
 
         scene_audios = generate_scene_audios(
             script_data["scenes"],
@@ -163,25 +169,63 @@ def run_cloud_pipeline() -> None:
         elapsed_sec = int(time.monotonic() - started_at)
         minutes, seconds = divmod(elapsed_sec, 60)
 
-        warning_line = ""
-        if total_duration > 59.0:
-            warning_line = f"\nВнимание: длина {total_duration:.1f}с (>59с, может не попасть в Shorts)"
+        upload_result = None
+        upload_error = None
 
-        caption = (
-            f"{yt_title}\n\n"
-            f"Канал: {script_data.get('channel', 'dark_psychology')}\n"
-            f"Голос: {script_data.get('voice_profile')}\n"
-            f"Трек: {script_data.get('music_track')}\n"
-            f"Длительность: {total_duration:.1f}с | Сборка: {minutes}м {seconds:02d}с"
-            f"{warning_line}"
-        )
-        _send_telegram_video(video_path, caption)
+        if upload_flag and is_youtube_configured():
+            try:
+                upload_result = upload_short(
+                    video_path=video_path,
+                    title=yt_title,
+                    description=yt_desc,
+                    hashtags=yt_tags,
+                    pinned_comment=yt_comment,
+                    privacy_status="public",
+                )
+            except Exception as e:
+                upload_error = str(e)
+                print(f"[CLOUD] Ошибка автозалива в YouTube: {e}")
 
-        publish_text = _format_publish_package(yt_title, yt_desc, yt_tags, yt_comment)
-        _send_telegram_message(publish_text, parse_mode="HTML")
-        print("[CLOUD] Видео и SEO-пакет успешно отправлены в Telegram")
+        save_used_topic(topic)
+
+        replied_note = ""
+        if upload_result and subscriber_request:
+            replied = reply_to_comment(
+                subscriber_request["comment_id"],
+                "Сделал разбор по твоему запросу — видео уже вышло самым свежим в разделе Shorts на канале.",
+            )
+            save_handled_comments([subscriber_request["comment_id"]])
+            replied_note = "\n<b>Ответ зрителю:</b> отправлен" if replied else "\n<b>Ответ зрителю:</b> не удалось отправить"
+
+        if upload_result:
+            comment_note = "оставлен" if upload_result["comment_posted"] else "пропущен"
+            report = (
+                f"<b>Автопилот опубликовал Shorts</b>\n\n"
+                f"<b>Источник:</b> {html.escape(topic_source)}\n"
+                f"<b>Название:</b> {html.escape(yt_title)}\n"
+                f"<b>Ссылка:</b> {upload_result['url']}\n"
+                f"<b>Голос:</b> {script_data.get('voice_profile')} | <b>Трек:</b> {script_data.get('music_track')}\n"
+                f"<b>Длина:</b> {total_duration:.1f}с | <b>Сборка:</b> {minutes}м {seconds:02d}с | <b>1-й коммент:</b> {comment_note}"
+                f"{replied_note}"
+            )
+            _send_telegram_message(report, parse_mode="HTML")
+        else:
+            note = f"\nОшибка YouTube: {upload_error}" if upload_error else ""
+            caption = (
+                f"{yt_title}\n\n"
+                f"Источник: {topic_source}\n"
+                f"Голос: {script_data.get('voice_profile')} | Трек: {script_data.get('music_track')}\n"
+                f"Длина: {total_duration:.1f}с | Сборка: {minutes}м {seconds:02d}с{note}"
+            )
+            _send_telegram_video(video_path, caption)
+            _send_telegram_message(
+                _format_publish_package(yt_title, yt_desc, yt_tags_str, yt_comment),
+                parse_mode="HTML",
+            )
+
+        print("[CLOUD] Пайплайн полностью завершён")
     except Exception as e:
-        _send_telegram_message(f"Ошибка генерации по теме «{topic}»:\n{e}")
+        _send_telegram_message(f"Ошибка автопилота (тема: «{topic}»):\n{e}")
         raise
 
 
