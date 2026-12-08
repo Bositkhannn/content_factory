@@ -15,6 +15,9 @@ GROQ_MODEL = "openai/gpt-oss-120b"
 PRIMARY_SCRIPT_PROVIDER = "groq"
 
 POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "")
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "")
+CLOUDFLARE_IMAGE_MODEL = os.getenv("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
 
 VOICE_NAME = "ru-RU-SvetlanaNeural"
 DEFAULT_VOICE_PROFILE = "dark_male"
